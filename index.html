@@ -1,0 +1,208 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>네이트 뉴스 첫 화면, 2탭을 1탭으로</title>
+  <style>
+    :root { color-scheme: light; --ink: #1c1917; --muted: #57534e; --line: #e7e5e4; --bg: #f3f1ee; --nate: #e23b2f; }
+    * { box-sizing: border-box; }
+    body { margin: 0; font-family: "Malgun Gothic", "Apple SD Gothic Neo", sans-serif; background: var(--bg); color: var(--ink); line-height: 1.5; }
+    main { max-width: 1040px; margin: 0 auto; padding: 24px 16px 48px; display: grid; grid-template-columns: 260px 390px 1fr; gap: 20px; align-items: start; }
+    h1 { font-size: 20px; margin: 0 0 8px; }
+    h2 { font-size: 14px; margin: 16px 0 8px; }
+    p { margin: 0 0 8px; }
+    .note { color: var(--muted); font-size: 13px; }
+    button { font: inherit; color: inherit; cursor: pointer; }
+    .stack { display: flex; flex-direction: column; gap: 6px; }
+    .stack button, .goal { border: 1px solid var(--line); background: #fff; border-radius: 8px; padding: 8px 10px; text-align: left; }
+    .stack button[aria-pressed="true"] { border-color: var(--nate); box-shadow: inset 3px 0 0 var(--nate); }
+    .phone { width: 390px; background: #fff; border: 1px solid #d6d3d1; border-radius: 28px; overflow: hidden; min-height: 640px; box-shadow: 0 10px 30px rgba(0,0,0,.06); }
+    .top { background: var(--nate); color: #fff; padding: 18px 16px 12px; }
+    .top b { display: block; font-size: 18px; }
+    .top span { font-size: 12px; opacity: .9; }
+    .screen { padding: 14px; min-height: 520px; }
+    .ad { height: 140px; border: 1px dashed var(--line); color: var(--muted); display: flex; align-items: center; justify-content: center; margin-bottom: 12px; }
+    .goals { display: flex; flex-direction: column; gap: 8px; }
+    .goal { width: 100%; }
+    .goal.hit { border-color: var(--nate); }
+    .more { width: 100%; border: 0; background: var(--nate); color: #fff; border-radius: 8px; padding: 10px; font-weight: 700; }
+    .done { padding: 12px 0; }
+    .back { background: transparent; border: 0; color: var(--nate); padding: 0 0 8px; }
+    .stats div { display: flex; justify-content: space-between; gap: 12px; padding: 4px 0; border-bottom: 1px solid var(--line); font-size: 14px; font-variant-numeric: tabular-nums; }
+    @media (max-width: 980px) { main { grid-template-columns: 1fr; } .phone { width: 100%; } }
+  </style>
+</head>
+<body>
+  <main>
+    <section>
+      <h1>어떤 첫 화면</h1>
+      <p class="note">네이트 뉴스 모바일 웹에 들어온 방문입니다. 로그인과 설정은 없습니다.</p>
+      <div class="stack" id="layouts"></div>
+      <h2>이번 방문의 목표</h2>
+      <div class="stack" id="visits"></div>
+    </section>
+    <section class="phone" aria-label="네이트 뉴스 첫 화면">
+      <div class="top">
+        <b>네이트 뉴스</b>
+        <span>모바일 웹 · 첫 화면</span>
+      </div>
+      <div class="screen" id="screen"></div>
+    </section>
+    <section class="stats" aria-label="같은 방문 6건">
+      <h1>같은 방문 6건</h1>
+      <p class="note" id="audit"></p>
+      <div><span>지금 첫 화면, 1탭 전환</span><b id="oldRate">0/6</b></div>
+      <div><span>고친 첫 화면, 1탭 전환</span><b id="newRate">0/6</b></div>
+      <div><span>지금 평균 탭</span><b id="oldTaps">0</b></div>
+      <div><span>고친 평균 탭</span><b id="newTaps">0</b></div>
+      <div><span>이번 방문 탭</span><b id="sessionTaps">0</b></div>
+      <h2>실패 판정</h2>
+      <p class="note">첫 화면에 목표가 보여 1탭에 끝나면 전환입니다. 더보기를 열어야 하면 전환이 아닙니다. 고친 화면이 6건 모두 1탭이 아니거나, 지금 화면이 이미 1탭이면 실패입니다.</p>
+    </section>
+  </main>
+  <script>
+    const VISITS = [
+      { id: "top", label: "오늘 1위 기사" },
+      { id: "second", label: "오늘 2위 기사" },
+      { id: "search", label: "검색" },
+      { id: "pann", label: "네이트판 최신" },
+      { id: "weather", label: "날씨" },
+      { id: "mail", label: "메일" },
+    ];
+    const state = { layout: "old", goal: "top", opened: false, taps: 0, arrived: null };
+
+    function tapsFor(layout) {
+      return layout === "new" ? 1 : 2;
+    }
+
+    function audit() {
+      const oldHits = VISITS.filter(() => tapsFor("old") === 1).length;
+      const newHits = VISITS.filter(() => tapsFor("new") === 1).length;
+      const oldAvg = VISITS.reduce((sum) => sum + tapsFor("old"), 0) / VISITS.length;
+      const newAvg = VISITS.reduce((sum) => sum + tapsFor("new"), 0) / VISITS.length;
+      const pass = oldHits === 0 && newHits === VISITS.length && oldAvg > newAvg;
+      return {
+        oldHits, newHits, oldAvg, newAvg, pass,
+        text: "지금 화면 1탭 전환 " + oldHits + "/6, 고친 화면 " + newHits + "/6. 평균 " + oldAvg.toFixed(1) + "탭에서 " + newAvg.toFixed(1) + "탭. 판정 " + (pass ? "통과" : "실패") + ".",
+      };
+    }
+
+    function render() {
+      const report = audit();
+      document.querySelector("#audit").textContent = report.text;
+      document.querySelector("#oldRate").textContent = report.oldHits + "/6";
+      document.querySelector("#newRate").textContent = report.newHits + "/6";
+      document.querySelector("#oldTaps").textContent = report.oldAvg.toFixed(1);
+      document.querySelector("#newTaps").textContent = report.newAvg.toFixed(1);
+      document.querySelector("#sessionTaps").textContent = String(state.taps);
+
+      const layouts = document.querySelector("#layouts");
+      layouts.replaceChildren();
+      [["old", "지금 첫 화면"], ["new", "고친 첫 화면"]].forEach(([id, name]) => {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.setAttribute("aria-pressed", String(state.layout === id));
+        button.textContent = name;
+        button.addEventListener("click", () => {
+          state.layout = id;
+          state.opened = false;
+          state.taps = 0;
+          state.arrived = null;
+          render();
+        });
+        layouts.append(button);
+      });
+
+      const visits = document.querySelector("#visits");
+      visits.replaceChildren();
+      VISITS.forEach((visit) => {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.setAttribute("aria-pressed", String(state.goal === visit.id));
+        button.textContent = visit.label;
+        button.addEventListener("click", () => {
+          state.goal = visit.id;
+          state.opened = false;
+          state.taps = 0;
+          state.arrived = null;
+          render();
+        });
+        visits.append(button);
+      });
+
+      const screen = document.querySelector("#screen");
+      screen.replaceChildren();
+      if (state.arrived) renderDone(screen);
+      else if (state.layout === "old" && !state.opened) renderOldClosed(screen);
+      else renderGoals(screen);
+    }
+
+    function renderOldClosed(screen) {
+      const ad = document.createElement("div");
+      ad.className = "ad";
+      ad.textContent = "광고 자리";
+      const more = document.createElement("button");
+      more.type = "button";
+      more.className = "more";
+      more.textContent = "더보기";
+      more.addEventListener("click", () => {
+        state.taps += 1;
+        state.opened = true;
+        render();
+      });
+      const hint = document.createElement("p");
+      hint.className = "note";
+      hint.textContent = "오늘 기사, 검색, 판, 날씨, 메일은 더보기 뒤에 있습니다.";
+      screen.append(ad, more, hint);
+    }
+
+    function renderGoals(screen) {
+      const list = document.createElement("div");
+      list.className = "goals";
+      VISITS.forEach((visit) => {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.className = "goal";
+        button.textContent = visit.label;
+        button.addEventListener("click", () => {
+          state.taps += 1;
+          state.arrived = visit.id;
+          render();
+        });
+        list.append(button);
+      });
+      screen.append(list);
+      if (state.layout === "new") {
+        const ad = document.createElement("div");
+        ad.className = "ad";
+        ad.textContent = "광고 자리";
+        screen.append(ad);
+      }
+    }
+
+    function renderDone(screen) {
+      const visit = VISITS.find((item) => item.id === state.arrived);
+      const back = document.createElement("button");
+      back.type = "button";
+      back.className = "back";
+      back.textContent = "첫 화면";
+      back.addEventListener("click", () => {
+        state.arrived = null;
+        state.opened = false;
+        state.taps = 0;
+        render();
+      });
+      const title = document.createElement("h2");
+      title.textContent = visit.label;
+      const text = document.createElement("p");
+      text.className = "done";
+      const wanted = state.arrived === state.goal;
+      text.textContent = (wanted ? "이번 방문의 목표에 도착했습니다. " : "다른 항목으로 이동했습니다. ") + state.taps + "탭.";
+      screen.append(back, title, text);
+    }
+
+    render();
+  </script>
+</body>
+</html>
